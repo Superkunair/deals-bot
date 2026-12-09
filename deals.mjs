@@ -94,29 +94,43 @@ function pruneState(state, now) {
 
 const keyOf = (d) => `${d.gameID}:${cents(d.salePrice)}`;
 
-function toEmbed(d) {
-  const steamUrl = d.steamAppID ? `https://store.steampowered.com/app/${d.steamAppID}/` : null;
+// One message, two embeds: an aligned monospace table, then numbered clickable links.
+// (Discord has no markdown tables; links inside code blocks aren't clickable.)
+const fit = (str, n) => (str.length > n ? str.slice(0, n - 1) + "…" : str).padEnd(n);
+const clean = (t) => t.replace(/`/g, "'").replace(/[\[\]]/g, "");
+
+function toMessage(deals, now) {
+  const date = new Date(now * 1000).toLocaleDateString("en-US",
+    { timeZone: "America/Mexico_City", month: "short", day: "numeric" });
+  const header = `${"#".padStart(2)}  ${fit("Game", 22)} ${"Price".padStart(7)} ${"Off".padStart(4)} ${"Rate".padStart(4)}`;
+  const rows = deals.map((d, i) =>
+    `${String(i + 1).padStart(2)}  ${fit(clean(d.title), 22)} ${("$" + d.salePrice).padStart(7)} ${("-" + Math.round(parseFloat(d.savings)) + "%").padStart(4)} ${(d.steamRatingPercent + "%").padStart(4)}`);
+  const links = deals.map((d, i) =>
+    `\`${String(i + 1).padStart(2)}\` [${clean(d.title).slice(0, 60)}](https://www.cheapshark.com/redirect?dealID=${d.dealID})`);
   return {
-    title: d.title.slice(0, 256),
-    url: `https://www.cheapshark.com/redirect?dealID=${encodeURIComponent(d.dealID)}`,
-    color: 0x1b9e3e,
-    thumbnail: d.thumb ? { url: d.thumb } : undefined,
-    fields: [
-      { name: "Price", value: `~~$${d.normalPrice}~~ **$${d.salePrice}** USD`, inline: true },
-      { name: "Discount", value: `-${Math.round(parseFloat(d.savings))}%`, inline: true },
-      { name: "Steam rating", value: `${d.steamRatingPercent}% · ${Number(d.steamRatingCount).toLocaleString("en-US")} reviews`, inline: true },
-      ...(steamUrl ? [{ name: "Steam", value: steamUrl }] : []),
+    username: "Deals Bot",
+    embeds: [
+      {
+        title: `🎮 Steam historical lows — ${date}`,
+        color: 0x1b9e3e,
+        description: "```\n" + [header, ...rows].join("\n") + "\n```",
+        footer: { text: "USD · ≥50% off · ≥80% rating · ≥500 reviews" },
+      },
+      {
+        color: 0x1b9e3e,
+        description: links.join("\n").slice(0, 4096),
+        footer: { text: "Data: CheapShark" },
+      },
     ],
-    footer: { text: "Historical low · data: CheapShark" },
   };
 }
 
-async function postChunk(embeds) {
+async function postMessage(payload) {
   for (let i = 1; ; i++) {
     const res = await fetch(`${WEBHOOK}?wait=true`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: "Deals Bot", embeds }),
+      body: JSON.stringify(payload),
     });
     if (res.ok) return;
     if (res.status === 429 && i < 4) {
@@ -150,18 +164,18 @@ async function main() {
   console.log(`candidates=${candidates.length} at_low=${atLow.length} new=${fresh.length} posting=${toPost.length} seeded=${state.seeded}`);
 
   if (DRY_RUN) {
-    for (const d of toPost) console.log(`- ${d.title} $${d.salePrice} (-${Math.round(d.savings)}%, ${d.steamRatingPercent}%, ${d.steamRatingCount} reviews)`);
+    if (toPost.length) {
+      const m = toMessage(toPost, now);
+      console.log(m.embeds[0].title + "\n" + m.embeds[0].description + "\n" + m.embeds[1].description);
+    }
     return;
   }
 
-  // Post in chunks of 10 embeds; mark + save after each successful chunk,
-  // so a failure mid-way only re-posts the chunks that didn't go out.
-  for (let i = 0; i < toPost.length; i += 10) {
-    const chunk = toPost.slice(i, i + 10);
-    await postChunk(chunk.map(toEmbed));
-    for (const d of chunk) state.posted[keyOf(d)] = now;
+  // Single message; mark as posted only after Discord confirms it.
+  if (toPost.length) {
+    await postMessage(toMessage(toPost, now));
+    for (const d of toPost) state.posted[keyOf(d)] = now;
     await saveState(state);
-    await sleep(1000);
   }
 
   // First run: everything at its low today counts as seen, posted or not.
