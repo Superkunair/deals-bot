@@ -1,0 +1,10 @@
+{
+  "name": "deals-bot",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.21" },
+  "scripts": {
+    "start": "node deals.mjs",
+    "dry": "DRY_RUN=1 node deals.mjs"
+  }
+}
